@@ -1,0 +1,13 @@
+# Lampiran upload user
+/uploads/*
+!/uploads/.gitkeep
+
+# Environment & OS files
+.env
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE / Editor
+.vscode/
+.idea/
