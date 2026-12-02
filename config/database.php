@@ -1,6 +1,6 @@
 <?php
 /**
- * CrewSync Database Connection & Auto-Initializer
+ * CrewSync Database Connection, Auto-Initializer & Auto-Migrator
  */
 
 define('DB_HOST', 'localhost');
@@ -15,7 +15,6 @@ function getDB(): PDO {
     }
 
     try {
-        // First connect without DB name to ensure database exists
         $rootPdo = new PDO(
             "mysql:host=" . DB_HOST . ";charset=utf8mb4",
             DB_USER,
@@ -38,6 +37,7 @@ function getDB(): PDO {
         );
 
         initializeSchemaAndSeed($pdo);
+        migrateSchemaIfNeeded($pdo);
         return $pdo;
     } catch (PDOException $e) {
         http_response_code(500);
@@ -51,13 +51,11 @@ function getDB(): PDO {
 }
 
 function initializeSchemaAndSeed(PDO $pdo): void {
-    // Check if users table exists
     $stmt = $pdo->query("SHOW TABLES LIKE 'users'");
     if ($stmt->rowCount() > 0) {
         return;
     }
 
-    // Create tables
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `divisions` (
             `id` INT AUTO_INCREMENT PRIMARY KEY,
@@ -71,7 +69,8 @@ function initializeSchemaAndSeed(PDO $pdo): void {
             `name` VARCHAR(120) NOT NULL,
             `email` VARCHAR(120) NOT NULL UNIQUE,
             `password_hash` VARCHAR(255) NOT NULL,
-            `role` ENUM('karyawan', 'kepala_divisi', 'hrd') NOT NULL DEFAULT 'karyawan',
+            `password_plain` VARCHAR(255) NULL,
+            `role` ENUM('karyawan', 'kepala_divisi', 'anggota_hrd', 'kepala_hrd') NOT NULL DEFAULT 'karyawan',
             `division_id` INT NULL,
             `position` VARCHAR(100) NOT NULL,
             `base_salary` DECIMAL(15,2) NOT NULL DEFAULT 6000000.00,
@@ -94,7 +93,7 @@ function initializeSchemaAndSeed(PDO $pdo): void {
             `duration_days` INT NOT NULL DEFAULT 1,
             `reason` TEXT NOT NULL,
             `attachment_path` VARCHAR(255) NULL,
-            `status` ENUM('pending_kadiv', 'pending_hrd', 'approved', 'rejected') NOT NULL DEFAULT 'pending_kadiv',
+            `status` ENUM('pending_kadiv', 'pending_hrd', 'pending_kepala_hrd', 'approved', 'rejected') NOT NULL DEFAULT 'pending_kadiv',
             `kadiv_id` INT NULL,
             `kadiv_note` TEXT NULL,
             `kadiv_action_at` DATETIME NULL,
@@ -128,7 +127,6 @@ function initializeSchemaAndSeed(PDO $pdo): void {
         ) ENGINE=InnoDB;
     ");
 
-    // Seed Divisions
     $pdo->exec("
         INSERT INTO `divisions` (`id`, `name`, `code`) VALUES
         (1, 'Teknologi Informasi (IT)', 'IT'),
@@ -137,26 +135,26 @@ function initializeSchemaAndSeed(PDO $pdo): void {
         (4, 'Human Resources & Payroll', 'HRD')
     ");
 
-    // Seed Users (password for all demo accounts: "crewsync123")
     $defaultHash = password_hash('crewsync123', PASSWORD_DEFAULT);
+    $defaultPlain = 'crewsync123';
     $stmtUser = $pdo->prepare("
-        INSERT INTO `users` (`id`, `employee_code`, `name`, `email`, `password_hash`, `role`, `division_id`, `position`, `base_salary`, `leave_quota`)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO `users` (`id`, `employee_code`, `name`, `email`, `password_hash`, `password_plain`, `role`, `division_id`, `position`, `base_salary`, `leave_quota`)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ");
 
     $users = [
-        [1, 'EMP-001', 'Budi Santoso', 'budi@crewsync.id', $defaultHash, 'karyawan', 1, 'Software Engineer', 8500000, 10],
-        [2, 'EMP-002', 'Siti Aminah', 'siti@crewsync.id', $defaultHash, 'karyawan', 2, 'Digital Marketing Specialist', 7000000, 12],
-        [3, 'EMP-003', 'Andi Wijaya', 'andi@crewsync.id', $defaultHash, 'karyawan', 3, 'Staff Operasional', 6000000, 11],
-        [4, 'EMP-004', 'Rizky Pratama', 'rizky@crewsync.id', $defaultHash, 'kepala_divisi', 1, 'Kepala Divisi IT', 14000000, 12],
-        [5, 'EMP-005', 'Dewi Lestari', 'dewi@crewsync.id', $defaultHash, 'kepala_divisi', 2, 'Kepala Divisi Marketing', 13500000, 12],
-        [6, 'EMP-006', 'Nadia Kusuma', 'nadia@crewsync.id', $defaultHash, 'hrd', 4, 'HRD & Payroll Manager', 13000000, 12],
+        [1, 'EMP-001', 'Budi Santoso', 'budi@crewsync.id', $defaultHash, $defaultPlain, 'karyawan', 1, 'Software Engineer', 8500000, 10],
+        [2, 'EMP-002', 'Siti Aminah', 'siti@crewsync.id', $defaultHash, $defaultPlain, 'karyawan', 2, 'Digital Marketing Specialist', 7000000, 12],
+        [3, 'EMP-003', 'Andi Wijaya', 'andi@crewsync.id', $defaultHash, $defaultPlain, 'karyawan', 3, 'Staff Operasional', 6000000, 11],
+        [4, 'EMP-004', 'Rizky Pratama', 'rizky@crewsync.id', $defaultHash, $defaultPlain, 'kepala_divisi', 1, 'Kepala Divisi IT', 14000000, 12],
+        [5, 'EMP-005', 'Dewi Lestari', 'dewi@crewsync.id', $defaultHash, $defaultPlain, 'kepala_divisi', 2, 'Kepala Divisi Marketing', 13500000, 12],
+        [6, 'EMP-006', 'Nadia Kusuma', 'nadia@crewsync.id', $defaultHash, $defaultPlain, 'kepala_hrd', 4, 'Kepala HRD & Payroll', 15000000, 12],
+        [7, 'EMP-007', 'Rina Marlina', 'rina@crewsync.id', $defaultHash, $defaultPlain, 'anggota_hrd', 4, 'Staf HRD & Payroll', 8000000, 12],
     ];
     foreach ($users as $u) {
         $stmtUser->execute($u);
     }
 
-    // Seed realistic requests for current month
     $ym = date('Y-m');
     $d1 = date('Y-m-04');
     $d2 = date('Y-m-05');
@@ -172,17 +170,11 @@ function initializeSchemaAndSeed(PDO $pdo): void {
     ");
 
     $requests = [
-        // 1. Budi - Lembur Hari Kerja (Sudah Approved & Sinkron Siap Gaji)
         [1, 'LMB-' . date('ym') . '-001', 1, 'lembur', 'Lembur Hari Kerja', $d1, $d1, '18:00:00', '21:30:00', 3.5, 1, 'Deploy update modul autentikasi dan perbaikan bug produksi.', null, 'approved', 4, 'Disetujui, memang ada rilis malam.', $d1 . ' 22:00:00', 6, 'Terverifikasi masuk rekap lembur.', $d2 . ' 09:30:00', $ym, 1],
-        // 2. Budi - Izin Sakit 2 hari tanpa lampiran (Pending HRD -> akan terdeteksi AI sebagai perlu crosscheck lampiran surat dokter!)
         [2, 'IZN-' . date('ym') . '-002', 1, 'izin', 'Izin Sakit', $d3, date('Y-m-d', strtotime($d3 . ' +1 day')), null, null, 0, 2, 'Demam tinggi dan flu berat, istirahat di rumah.', null, 'pending_hrd', 4, 'Oke lekas sembuh, Budi.', $d3 . ' 10:15:00', null, null, null, $ym, 0],
-        // 3. Siti - Lembur Akhir Pekan (Masih Pending Kepala Divisi -> akan ditandai AI belum disetujui Kadiv)
         [3, 'LMB-' . date('ym') . '-003', 2, 'lembur', 'Lembur Akhir Pekan', $d4, $d4, '09:00:00', '14:00:00', 5.0, 1, 'Persiapan materi kampanye promo akhir bulan.', null, 'pending_kadiv', null, null, null, null, null, null, $ym, 0],
-        // 4. Siti - Cuti Tahunan (Approved & Synced)
         [4, 'IZN-' . date('ym') . '-004', 2, 'izin', 'Cuti Tahunan', $d5, $d5, null, null, 0, 1, 'Acara keluarga di luar kota.', null, 'approved', 5, 'Approved, pekerjaan sudah didelegasikan.', $d4 . ' 16:00:00', 6, 'Kuota cuti terpotong 1 hari. Sinkron.', $d5 . ' 08:45:00', $ym, 1],
-        // 5. Andi - Lembur Hari Kerja (Pending Kadiv)
         [5, 'LMB-' . date('ym') . '-005', 3, 'lembur', 'Lembur Hari Kerja', $d6, $d6, '17:30:00', '21:00:00', 3.5, 1, 'Stock opname gudang dan rekonsiliasi pengiriman.', null, 'pending_kadiv', null, null, null, null, null, null, $ym, 0],
-        // 6. Budi - Lembur di tanggal yang sama dengan Izin Sakit (Anomali overlap untuk dideteksi AI!)
         [6, 'LMB-' . date('ym') . '-006', 1, 'lembur', 'Lembur Hari Kerja', $d3, $d3, '19:00:00', '21:00:00', 2.0, 1, 'Cek hotfix server sebentar dari rumah.', null, 'pending_hrd', 4, 'Disetujui karena urgent.', $d3 . ' 21:30:00', null, null, null, $ym, 0],
     ];
 
@@ -190,7 +182,6 @@ function initializeSchemaAndSeed(PDO $pdo): void {
         $stmtReq->execute($r);
     }
 
-    // Seed Request Logs for Status Tracker
     $stmtLog = $pdo->prepare("INSERT INTO `request_logs` (`request_id`, `actor_id`, `actor_name`, `action`, `note`, `created_at`) VALUES (?, ?, ?, ?, ?, ?)");
     $logs = [
         [1, 1, 'Budi Santoso', 'Diajukan', 'Pengajuan lembur dikirim ke Kepala Divisi IT.', $d1 . ' 17:45:00'],
@@ -215,6 +206,58 @@ function initializeSchemaAndSeed(PDO $pdo): void {
         $stmtLog->execute($l);
     }
 
-    // Default settings
     $pdo->exec("INSERT INTO `app_settings` (`setting_key`, `setting_value`) VALUES ('gemini_api_key', ''), ('overtime_rate_per_hour', '50000'), ('payroll_cutoff_day', '25')");
+}
+
+function migrateSchemaIfNeeded(PDO $pdo): void {
+    $colUser = $pdo->query("SHOW COLUMNS FROM `users` LIKE 'role'")->fetch();
+    if ($colUser && str_contains($colUser['Type'], "'hrd'")) {
+        $pdo->exec("ALTER TABLE `users` MODIFY `role` ENUM('karyawan', 'kepala_divisi', 'hrd', 'anggota_hrd', 'kepala_hrd') NOT NULL DEFAULT 'karyawan'");
+        $pdo->exec("UPDATE `users` SET `role` = 'kepala_hrd', `position` = 'Kepala HRD & Payroll' WHERE `role` = 'hrd'");
+        $pdo->exec("ALTER TABLE `users` MODIFY `role` ENUM('karyawan', 'kepala_divisi', 'anggota_hrd', 'kepala_hrd') NOT NULL DEFAULT 'karyawan'");
+
+        // Seed 1 anggota_hrd if not exists
+        $chk = $pdo->query("SELECT COUNT(*) FROM `users` WHERE `role` = 'anggota_hrd'")->fetchColumn();
+        if ((int)$chk === 0) {
+            $hash = password_hash('crewsync123', PASSWORD_DEFAULT);
+            $stmt = $pdo->prepare("INSERT IGNORE INTO `users` (`employee_code`, `name`, `email`, `password_hash`, `role`, `division_id`, `position`, `base_salary`, `leave_quota`) VALUES (?, ?, ?, ?, 'anggota_hrd', 4, 'Staf HRD & Payroll', 8000000, 12)");
+            $stmt->execute(['EMP-007', 'Rina Marlina', 'rina@crewsync.id', $hash]);
+        }
+    }
+
+    $colReq = $pdo->query("SHOW COLUMNS FROM `requests` LIKE 'status'")->fetch();
+    if ($colReq && !str_contains($colReq['Type'], "'pending_kepala_hrd'")) {
+        $pdo->exec("ALTER TABLE `requests` MODIFY `status` ENUM('pending_kadiv', 'pending_hrd', 'pending_kepala_hrd', 'approved', 'rejected') NOT NULL DEFAULT 'pending_kadiv'");
+    }
+
+    // Migrate: add password_plain column if not exists, and backfill seed accounts
+    $colPw = $pdo->query("SHOW COLUMNS FROM `users` LIKE 'password_plain'")->fetch();
+    if (!$colPw) {
+        $pdo->exec("ALTER TABLE `users` ADD `password_plain` VARCHAR(255) NULL AFTER `password_hash`");
+        // Backfill seed accounts with known plain password
+        $seedEmails = ['budi@crewsync.id','siti@crewsync.id','andi@crewsync.id','rizky@crewsync.id','dewi@crewsync.id','nadia@crewsync.id','rina@crewsync.id'];
+        $placeholders = implode(',', array_fill(0, count($seedEmails), '?'));
+        $pdo->prepare("UPDATE `users` SET `password_plain` = 'crewsync123' WHERE `email` IN ($placeholders) AND `password_plain` IS NULL")->execute($seedEmails);
+    }
+
+    // REVISI 1: pengajuan milik Anggota HRD / Kepala HRD tidak melibatkan Kadiv.
+    // Ubah data lama yang masih "Menunggu Kadiv" / "Menunggu HRD" menjadi "Menunggu Kepala HRD".
+    $pdo->exec("
+        UPDATE requests r
+        JOIN users u ON u.id = r.user_id
+        SET r.status = 'pending_kepala_hrd'
+        WHERE u.role IN ('anggota_hrd', 'kepala_hrd')
+          AND r.status IN ('pending_kadiv', 'pending_hrd')
+    ");
+
+    // Backfill: akun lama yang belum punya password_plain tetapi masih memakai password default
+    $missing = $pdo->query("SELECT id, password_hash FROM `users` WHERE `password_plain` IS NULL")->fetchAll();
+    if ($missing) {
+        $upd = $pdo->prepare("UPDATE `users` SET `password_plain` = 'crewsync123' WHERE id = ?");
+        foreach ($missing as $m) {
+            if (password_verify('crewsync123', $m['password_hash'])) {
+                $upd->execute([$m['id']]);
+            }
+        }
+    }
 }

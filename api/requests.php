@@ -10,7 +10,8 @@ if ($method === 'GET') {
 
     if ($requestId > 0) {
         $stmt = $pdo->prepare("
-            SELECT r.*, u.name AS employee_name, u.employee_code, u.position, d.name AS division_name, d.id AS division_id,
+            SELECT r.*, u.name AS employee_name, u.employee_code, u.position, u.role AS requester_role,
+                   d.name AS division_name, d.id AS division_id,
                    k.name AS kadiv_name, h.name AS hrd_name
             FROM requests r
             JOIN users u ON u.id = r.user_id
@@ -25,12 +26,14 @@ if ($method === 'GET') {
             jsonResponse(['success' => false, 'message' => 'Pengajuan tidak ditemukan.'], 404);
         }
 
-        // Authorization check
         if ($user['role'] === 'karyawan' && (int)$req['user_id'] !== (int)$user['id']) {
             jsonResponse(['success' => false, 'message' => 'Akses ditolak.'], 403);
         }
         if ($user['role'] === 'kepala_divisi' && (int)$req['division_id'] !== (int)$user['division_id'] && (int)$req['user_id'] !== (int)$user['id']) {
             jsonResponse(['success' => false, 'message' => 'Akses ditolak.'], 403);
+        }
+        if ($user['role'] === 'anggota_hrd' && $req['requester_role'] === 'kepala_hrd' && $req['status'] === 'pending_kepala_hrd') {
+            jsonResponse(['success' => false, 'message' => 'Pengajuan Kepala HRD hanya dapat dilihat oleh Kepala HRD.'], 403);
         }
 
         $logStmt = $pdo->prepare("SELECT * FROM request_logs WHERE request_id = ? ORDER BY created_at ASC, id ASC");
@@ -40,7 +43,6 @@ if ($method === 'GET') {
         jsonResponse(['success' => true, 'request' => $req]);
     }
 
-    // List requests
     $period = $_GET['period'] ?? date('Y-m');
     $category = $_GET['category'] ?? 'all';
     $status = $_GET['status'] ?? 'all';
@@ -55,6 +57,9 @@ if ($method === 'GET') {
         $where[] = "(u.division_id = ? OR r.user_id = ?)";
         $params[] = $user['division_id'];
         $params[] = $user['id'];
+    } elseif ($user['role'] === 'anggota_hrd') {
+        // Anggota HRD tidak melihat pengajuan pending milik Kepala HRD
+        $where[] = "NOT (u.role = 'kepala_hrd' AND r.status = 'pending_kepala_hrd')";
     }
 
     if ($category !== 'all' && in_array($category, ['izin', 'lembur'], true)) {
@@ -62,14 +67,14 @@ if ($method === 'GET') {
         $params[] = $category;
     }
 
-    if ($status !== 'all' && in_array($status, ['pending_kadiv', 'pending_hrd', 'approved', 'rejected'], true)) {
+    if ($status !== 'all' && in_array($status, ['pending_kadiv', 'pending_hrd', 'pending_kepala_hrd', 'approved', 'rejected'], true)) {
         $where[] = "r.status = ?";
         $params[] = $status;
     }
 
     $sql = "
-        SELECT r.*, u.name AS employee_name, u.employee_code, u.position, d.name AS division_name,
-               k.name AS kadiv_name, h.name AS hrd_name
+        SELECT r.*, u.name AS employee_name, u.employee_code, u.position, u.role AS requester_role,
+               d.name AS division_name, k.name AS kadiv_name, h.name AS hrd_name
         FROM requests r
         JOIN users u ON u.id = r.user_id
         LEFT JOIN divisions d ON d.id = u.division_id
@@ -117,7 +122,6 @@ if ($method === 'POST') {
         $t1 = strtotime($startDate . ' ' . $startTime);
         $t2 = strtotime($startDate . ' ' . $endTime);
         if ($t2 <= $t1) {
-            // Support crossing midnight
             $t2 = strtotime($startDate . ' ' . $endTime . ' +1 day');
         }
         $durationHours = round(($t2 - $t1) / 3600, 2);
@@ -128,7 +132,6 @@ if ($method === 'POST') {
         $durationDays = 1;
     }
 
-    // Handle optional file upload
     $attachmentPath = null;
     if (!empty($_FILES['attachment']['name']) && $_FILES['attachment']['error'] === UPLOAD_ERR_OK) {
         $uploadDir = __DIR__ . '/../uploads';
@@ -149,9 +152,25 @@ if ($method === 'POST') {
         }
     }
 
+    // Status awal berdasarkan role pengaju:
+    //  - karyawan       -> menunggu Kepala Divisi
+    //  - kepala_divisi  -> menunggu HRD
+    //  - anggota_hrd    -> menunggu Kepala HRD (tanpa Kadiv)
+    //  - kepala_hrd     -> menunggu Kepala HRD (tanpa Kadiv)
+    if (in_array($user['role'], ['anggota_hrd', 'kepala_hrd'], true)) {
+        $initialStatus = 'pending_kepala_hrd';
+        $logSuffix = 'menunggu persetujuan Kepala HRD (tanpa konfirmasi Kadiv).';
+    } elseif ($user['role'] === 'kepala_divisi') {
+        $initialStatus = 'pending_hrd';
+        $logSuffix = 'langsung diteruskan ke HRD/Payroll (tanpa perlu Kadiv).';
+    } else {
+        $initialStatus = 'pending_kadiv';
+        $logSuffix = 'menunggu persetujuan Kepala Divisi.';
+    }
+
     $prefix = $category === 'izin' ? 'IZN' : 'LMB';
     $ym = date('ym', strtotime($startDate));
-    $countStmt = $pdo->query("SELECT COUNT(*) FROM requests");
+    $countStmt = $pdo->query("SELECT COALESCE(MAX(id), 0) FROM requests");
     $seq = (int)$countStmt->fetchColumn() + 1;
     $requestCode = sprintf('%s-%s-%03d', $prefix, $ym, $seq);
     $payrollPeriod = date('Y-m', strtotime($startDate));
@@ -159,7 +178,7 @@ if ($method === 'POST') {
     $stmt = $pdo->prepare("
         INSERT INTO requests
         (request_code, user_id, category, sub_type, start_date, end_date, start_time, end_time, duration_hours, duration_days, reason, attachment_path, status, payroll_period)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_kadiv', ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ");
     $stmt->execute([
         $requestCode,
@@ -174,6 +193,7 @@ if ($method === 'POST') {
         $durationDays,
         $reason,
         $attachmentPath,
+        $initialStatus,
         $payrollPeriod
     ]);
 
@@ -184,7 +204,7 @@ if ($method === 'POST') {
         $user['id'],
         $user['name'],
         'Diajukan',
-        ($category === 'izin' ? "Pengajuan $subType ($durationDays hari)" : "Pencatatan $subType ($durationHours jam)") . ' menunggu persetujuan Kepala Divisi.'
+        ($category === 'izin' ? "Pengajuan $subType ($durationDays hari)" : "Pencatatan $subType ($durationHours jam)") . ' ' . $logSuffix
     ]);
 
     jsonResponse(['success' => true, 'message' => 'Pengajuan berhasil dikirim!', 'id' => $newId, 'request_code' => $requestCode], 201);
@@ -199,10 +219,11 @@ if ($method === 'DELETE') {
     if (!$req) {
         jsonResponse(['success' => false, 'message' => 'Pengajuan tidak ditemukan.'], 404);
     }
-    if ((int)$req['user_id'] !== (int)$user['id'] && $user['role'] !== 'hrd') {
+    if ((int)$req['user_id'] !== (int)$user['id'] && !isHRDRole($user['role'])) {
         jsonResponse(['success' => false, 'message' => 'Akses ditolak.'], 403);
     }
-    if ($req['status'] !== 'pending_kadiv' && $user['role'] !== 'hrd') {
+    $isInitialPending = in_array($req['status'], ['pending_kadiv', 'pending_hrd', 'pending_kepala_hrd'], true);
+    if (!$isInitialPending && !isHRDRole($user['role'])) {
         jsonResponse(['success' => false, 'message' => 'Pengajuan yang sudah diproses tidak dapat dibatalkan.'], 400);
     }
 

@@ -5,6 +5,9 @@
 const currentUser = window.CREWSYNC_USER;
 let currentPeriod = document.getElementById('periodPicker')?.value || new Date().toISOString().slice(0, 7);
 let cachedRequests = [];
+let cachedDivisions = [];
+
+const isHRD = currentUser.role === 'anggota_hrd' || currentUser.role === 'kepala_hrd';
 
 const SUB_TYPES = {
     izin: [
@@ -23,13 +26,20 @@ const SUB_TYPES = {
 const STATUS_META = {
     pending_kadiv: { label: 'Menunggu Kadiv', badge: 'bg-amber-100 text-amber-800', step: 2 },
     pending_hrd: { label: 'Menunggu HRD', badge: 'bg-sky-100 text-sky-800', step: 3 },
+    pending_kepala_hrd: { label: 'Menunggu Kepala HRD', badge: 'bg-purple-100 text-purple-800', step: 3 },
     approved: { label: 'Siap Gaji', badge: 'bg-emerald-100 text-emerald-800', step: 4 },
     rejected: { label: 'Ditolak', badge: 'bg-rose-100 text-rose-700', step: 0 }
 };
 
+const ROLE_LABELS = {
+    karyawan: 'Karyawan / Staf',
+    kepala_divisi: 'Kepala Divisi',
+    anggota_hrd: 'Anggota HRD',
+    kepala_hrd: 'Kepala HRD'
+};
+
 document.addEventListener('DOMContentLoaded', () => {
     lucide.createIcons();
-    loadDemoAccounts();
     refreshAllData();
 
     document.getElementById('periodPicker')?.addEventListener('change', (e) => {
@@ -41,6 +51,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('filterStatus')?.addEventListener('change', loadRequests);
 
     document.getElementById('requestForm')?.addEventListener('submit', submitRequestForm);
+    document.getElementById('employeeForm')?.addEventListener('submit', submitEmployeeForm);
     document.getElementById('aiPromptForm')?.addEventListener('submit', (e) => {
         e.preventDefault();
         const input = document.getElementById('aiPromptInput');
@@ -49,7 +60,6 @@ document.addEventListener('DOMContentLoaded', () => {
             input.value = '';
         }
     });
-    document.getElementById('aiSettingsForm')?.addEventListener('submit', saveAiKey);
 });
 
 function showToast(msg, type = 'success') {
@@ -72,40 +82,6 @@ function escapeHtml(str) {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
-}
-
-async function loadDemoAccounts() {
-    try {
-        const res = await fetch('api/auth.php?action=demo_accounts');
-        const data = await res.json();
-        if (!data.success) return;
-
-        const roleShort = { karyawan: 'Karyawan', kepala_divisi: 'Kadiv', hrd: 'HRD' };
-        const optionsHtml = data.accounts.map(acc =>
-            `<option value="${acc.id}" ${Number(acc.id) === Number(currentUser.id) ? 'selected' : ''}>
-                [${roleShort[acc.role]}] ${escapeHtml(acc.name)}
-            </option>`
-        ).join('');
-
-        ['quickSwitchSelect', 'quickSwitchSelectMobile'].forEach(id => {
-            const sel = document.getElementById(id);
-            if (!sel) return;
-            sel.innerHTML = optionsHtml;
-            sel.onchange = async (e) => {
-                const uid = Number(e.target.value);
-                if (!uid) return;
-                const sw = await fetch('api/auth.php', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ action: 'quick_switch', user_id: uid })
-                });
-                const swData = await sw.json();
-                if (swData.success) window.location.reload();
-            };
-        });
-    } catch (e) {
-        console.error(e);
-    }
 }
 
 async function logout() {
@@ -132,10 +108,13 @@ function switchTab(tabName) {
     if (tabName === 'ai') loadAiAnalysis();
     if (tabName === 'payroll') loadPayrollRecap();
     if (tabName === 'approvals') renderApprovals();
+    if (tabName === 'employees' && isHRD) loadEmployees();
 }
 
 async function refreshAllData() {
-    await Promise.all([loadRequests(), loadAiAnalysis(), loadPayrollRecap()]);
+    const tasks = [loadRequests(), loadAiAnalysis(), loadPayrollRecap()];
+    if (isHRD) tasks.push(loadEmployees());
+    await Promise.all(tasks);
 }
 
 async function loadRequests() {
@@ -156,9 +135,30 @@ async function loadRequests() {
     }
 }
 
+function canApproveRequest(r) {
+    if (currentUser.role === 'kepala_divisi') {
+        return r.status === 'pending_kadiv' && Number(r.user_id) !== Number(currentUser.id);
+    }
+    if (currentUser.role === 'anggota_hrd') {
+        // Anggota HRD hanya boleh confirm pending_hrd (tidak bisa pending_kadiv atau pending_kepala_hrd)
+        return r.status === 'pending_hrd';
+    }
+    if (currentUser.role === 'kepala_hrd') {
+        // Kepala HRD bisa confirm pending_hrd (yang sudah diapprove kadiv) & pending_kepala_hrd (dari anggota_hrd atau diri sendiri)
+        if (r.status === 'pending_hrd') return true;
+        if (r.status === 'pending_kepala_hrd') {
+            if (r.requester_role === 'kepala_hrd') {
+                return Number(r.user_id) === Number(currentUser.id);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 function updateKPIs(rows) {
     const total = rows.length;
-    const pending = rows.filter(r => r.status === 'pending_kadiv' || r.status === 'pending_hrd').length;
+    const pending = rows.filter(r => ['pending_kadiv', 'pending_hrd', 'pending_kepala_hrd'].includes(r.status)).length;
     const approved = rows.filter(r => r.status === 'approved').length;
 
     document.getElementById('kpiTotal').textContent = total;
@@ -167,28 +167,28 @@ function updateKPIs(rows) {
 
     const badgePending = document.getElementById('badgePendingCount');
     if (badgePending) {
-        const actionNeeded = rows.filter(r =>
-            (currentUser.role === 'kepala_divisi' && r.status === 'pending_kadiv') ||
-            (currentUser.role === 'hrd' && (r.status === 'pending_hrd' || r.status === 'pending_kadiv'))
-        ).length;
+        const actionNeeded = rows.filter(canApproveRequest).length;
         badgePending.textContent = actionNeeded;
         badgePending.classList.toggle('hidden', actionNeeded === 0);
     }
 }
 
-function renderMiniTracker(status) {
+function renderMiniTracker(status, requesterRole) {
     if (status === 'rejected') {
         return `<span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700">Ditolak</span>`;
     }
     const meta = STATUS_META[status] || STATUS_META.pending_kadiv;
-    const step = meta.step;
+    const isHrdRequester = requesterRole === 'anggota_hrd' || requesterRole === 'kepala_hrd';
+    // Pengajuan HRD tidak melalui Kadiv: hanya 3 tahap (Diajukan -> Kepala HRD -> Siap Gaji)
+    const totalSteps = isHrdRequester ? 3 : 4;
+    const step = isHrdRequester ? (status === 'approved' ? 3 : 2) : meta.step;
     return `
         <div class="space-y-1">
             <span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${meta.badge}">
                 ${meta.label}
             </span>
             <div class="flex items-center gap-1 w-28">
-                ${[1, 2, 3, 4].map(s => `<div class="h-1.5 flex-1 rounded-full ${s <= step ? 'bg-indigo-600' : 'bg-slate-200'}"></div>`).join('')}
+                ${Array.from({ length: totalSteps }, (_, i) => i + 1).map(s => `<div class="h-1.5 flex-1 rounded-full ${s <= step ? 'bg-indigo-600' : 'bg-slate-200'}"></div>`).join('')}
             </div>
         </div>
     `;
@@ -207,7 +207,7 @@ function renderRequestsTable(rows) {
             ? `${r.duration_days} hari`
             : `${r.duration_hours} jam (${(r.start_time || '').slice(0, 5)} - ${(r.end_time || '').slice(0, 5)})`;
         const dateRange = r.start_date === r.end_date ? r.start_date : `${r.start_date} s/d ${r.end_date}`;
-        const canCancel = Number(r.user_id) === Number(currentUser.id) && r.status === 'pending_kadiv';
+        const canCancel = Number(r.user_id) === Number(currentUser.id) && ['pending_kadiv', 'pending_hrd', 'pending_kepala_hrd'].includes(r.status);
 
         return `
             <tr onclick="openTrackerDrawer(${r.id})" class="hover:bg-slate-50/90 cursor-pointer transition">
@@ -230,7 +230,7 @@ function renderRequestsTable(rows) {
                     <p class="text-[11px] text-slate-500">${durLabel}</p>
                 </td>
                 <td class="px-4 py-3.5">
-                    ${renderMiniTracker(r.status)}
+                    ${renderMiniTracker(r.status, r.requester_role)}
                 </td>
                 <td class="px-4 py-3.5 text-right" onclick="event.stopPropagation()">
                     <div class="inline-flex items-center gap-1.5">
@@ -254,18 +254,14 @@ function renderApprovals() {
     const container = document.getElementById('approvalsList');
     if (!container) return;
 
-    const targetRows = cachedRequests.filter(r => {
-        if (currentUser.role === 'kepala_divisi') return r.status === 'pending_kadiv';
-        if (currentUser.role === 'hrd') return r.status === 'pending_hrd' || r.status === 'pending_kadiv';
-        return false;
-    });
+    const targetRows = cachedRequests.filter(canApproveRequest);
 
     if (!targetRows.length) {
         container.innerHTML = `
             <div class="col-span-full bg-white p-10 rounded-2xl border border-slate-200 text-center">
                 <i data-lucide="check-circle-2" class="w-8 h-8 text-emerald-500 mx-auto mb-2"></i>
                 <p class="text-sm font-bold text-slate-800">Semua Antrean Beres!</p>
-                <p class="text-xs text-slate-500 mt-1">Tidak ada pengajuan yang menunggu persetujuan pada periode ini.</p>
+                <p class="text-xs text-slate-500 mt-1">Tidak ada pengajuan yang dapat Anda proses saat ini pada periode ini.</p>
             </div>
         `;
         lucide.createIcons();
@@ -300,7 +296,7 @@ function renderApprovals() {
                     <div class="flex items-center gap-2">
                         <button onclick="processApproval(${r.id}, 'approve')"
                                 class="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition">
-                            ${currentUser.role === 'hrd' ? 'Verifikasi & Sinkron' : 'Setujui'}
+                            ${isHRD ? 'Verifikasi & Sinkron' : 'Setujui'}
                         </button>
                         <button onclick="processApproval(${r.id}, 'reject')"
                                 class="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition">
@@ -373,8 +369,7 @@ function closeRequestModal() {
 
 async function submitRequestForm(e) {
     e.preventDefault();
-    const form = e.target;
-    const formData = new FormData(form);
+    const formData = new FormData(e.target);
 
     const res = await fetch('api/requests.php', {
         method: 'POST',
@@ -421,22 +416,42 @@ async function openTrackerDrawer(id) {
     document.getElementById('drawerTitle').textContent = `${r.sub_type} — ${r.employee_name}`;
 
     const step = STATUS_META[r.status]?.step ?? 0;
-    const steps = [
-        { num: 1, title: 'Diajukan Karyawan', desc: r.created_at },
-        { num: 2, title: 'Persetujuan Kepala Divisi', desc: r.kadiv_action_at ? `${r.kadiv_name || 'Kadiv'} (${r.kadiv_action_at})` : 'Menunggu tinjauan Kadiv' },
-        { num: 3, title: 'Verifikasi HRD & Payroll', desc: r.hrd_action_at ? `${r.hrd_name || 'HRD'} (${r.hrd_action_at})` : 'Menunggu verifikasi HRD' },
-        { num: 4, title: 'Tersinkron & Siap Gaji', desc: Number(r.is_payroll_synced) === 1 ? `Periode ${r.payroll_period}` : 'Belum masuk rekap final' }
-    ];
+    const isHrdRequester = ['anggota_hrd', 'kepala_hrd'].includes(r.requester_role);
+    const isKadivRequester = r.requester_role === 'kepala_divisi';
 
-    const timelineHtml = steps.map(s => {
-        const done = r.status !== 'rejected' && step >= s.num;
+    let steps = [];
+    if (isHrdRequester) {
+        const hrdStep = r.status === 'approved' ? 3 : (r.status === 'rejected' ? 0 : 1);
+        steps = [
+            { num: 1, title: 'Diajukan', desc: r.created_at, done: r.status !== 'rejected' && hrdStep >= 1 },
+            { num: 2, title: 'Persetujuan Kepala HRD', desc: r.hrd_action_at ? `${r.hrd_name || 'Kepala HRD'} (${r.hrd_action_at})` : 'Menunggu persetujuan Kepala HRD', done: r.status !== 'rejected' && hrdStep >= 2 },
+            { num: 3, title: 'Tersinkron & Siap Gaji', desc: Number(r.is_payroll_synced) === 1 ? `Periode ${r.payroll_period}` : 'Belum masuk rekap final', done: r.status !== 'rejected' && hrdStep >= 3 }
+        ];
+    } else if (isKadivRequester) {
+        steps = [
+            { num: 1, title: 'Diajukan Kepala Divisi', desc: r.created_at, done: r.status !== 'rejected' && step >= 1 },
+            { num: 2, title: 'Verifikasi HRD & Payroll', desc: r.hrd_action_at ? `${r.hrd_name || 'HRD'} (${r.hrd_action_at})` : 'Menunggu verifikasi HRD', done: r.status !== 'rejected' && step >= 3 },
+            { num: 3, title: 'Tersinkron & Siap Gaji', desc: Number(r.is_payroll_synced) === 1 ? `Periode ${r.payroll_period}` : 'Belum masuk rekap final', done: r.status !== 'rejected' && step >= 4 }
+        ];
+    } else {
+        steps = [
+            { num: 1, title: 'Diajukan Karyawan', desc: r.created_at, done: r.status !== 'rejected' && step >= 1 },
+            { num: 2, title: 'Persetujuan Kepala Divisi', desc: r.kadiv_action_at ? `${r.kadiv_name || 'Kadiv'} (${r.kadiv_action_at})` : 'Menunggu tinjauan Kadiv', done: r.status !== 'rejected' && step >= 2 },
+            { num: 3, title: 'Verifikasi HRD & Payroll', desc: r.hrd_action_at ? `${r.hrd_name || 'HRD'} (${r.hrd_action_at})` : 'Menunggu verifikasi HRD', done: r.status !== 'rejected' && step >= 3 },
+            { num: 4, title: 'Tersinkron & Siap Gaji', desc: Number(r.is_payroll_synced) === 1 ? `Periode ${r.payroll_period}` : 'Belum masuk rekap final', done: r.status !== 'rejected' && step >= 4 }
+        ];
+    }
+
+    const totalSteps = steps.length;
+    const timelineHtml = steps.map((s, idx) => {
+        const done = s.done;
         return `
             <div class="flex gap-3">
                 <div class="flex flex-col items-center">
                     <div class="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold ${done ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-500'}">
                         ${done ? '✓' : s.num}
                     </div>
-                    ${s.num < 4 ? `<div class="w-0.5 flex-1 my-1 ${done ? 'bg-indigo-600' : 'bg-slate-200'}"></div>` : ''}
+                    ${idx < totalSteps - 1 ? `<div class="w-0.5 flex-1 my-1 ${done ? 'bg-indigo-600' : 'bg-slate-200'}"></div>` : ''}
                 </div>
                 <div class="pb-4">
                     <p class="text-xs font-bold ${done ? 'text-slate-900' : 'text-slate-500'}">${s.title}</p>
@@ -469,7 +484,7 @@ async function openTrackerDrawer(id) {
         </div>
 
         <div>
-            <h4 class="text-xs font-bold text-slate-800 uppercase tracking-wider mb-3">Status Tracker (4 Tahap)</h4>
+            <h4 class="text-xs font-bold text-slate-800 uppercase tracking-wider mb-3">Status Tracker (${totalSteps} Tahap)</h4>
             <div>${timelineHtml}</div>
         </div>
 
@@ -495,10 +510,8 @@ async function loadAiAnalysis() {
         document.getElementById('aiReadinessScore').textContent = `${a.readiness_score}%`;
         document.getElementById('aiReadinessBar').style.width = `${a.readiness_score}%`;
         document.getElementById('aiSummaryBox').textContent = a.summary_text;
-        document.getElementById('aiModeLabel').textContent = a.gemini_configured ? 'Mode: Gemini Live + Smart' : 'Mode: Smart Analyzer';
 
         const badgeAnom = document.getElementById('badgeAnomalyCount');
-        const totalAlerts = a.anomalies.length + a.pending_kadiv.length + a.pending_hrd.length;
         if (badgeAnom) {
             badgeAnom.textContent = a.anomalies.length;
             badgeAnom.classList.toggle('hidden', a.anomalies.length === 0);
@@ -521,7 +534,8 @@ async function loadAiAnalysis() {
         const unsyncedList = document.getElementById('aiUnsyncedList');
         const combinedUnsynced = [
             ...a.pending_kadiv.map(x => ({ ...x, tag: 'Belum Disetujui Kadiv', cls: 'bg-amber-100 text-amber-800' })),
-            ...a.pending_hrd.map(x => ({ ...x, tag: 'Belum Sinkron HRD', cls: 'bg-sky-100 text-sky-800' }))
+            ...a.pending_hrd.map(x => ({ ...x, tag: 'Menunggu HRD', cls: 'bg-sky-100 text-sky-800' })),
+            ...(a.pending_kepala_hrd || []).map(x => ({ ...x, tag: 'Menunggu Kepala HRD', cls: 'bg-purple-100 text-purple-800' }))
         ];
         if (!combinedUnsynced.length) {
             unsyncedList.innerHTML = `<p class="text-slate-400 py-4 text-center">Semua pengajuan sudah disetujui dan tersinkronisasi.</p>`;
@@ -543,42 +557,22 @@ async function loadAiAnalysis() {
 
 async function askAI(prompt) {
     const box = document.getElementById('aiResponseBox');
-    box.textContent = 'Menganalisis data periode ' + currentPeriod + '...';
+    box.textContent = 'Sedang memproses pertanyaan Anda...';
 
-    const res = await fetch('api/ai_assistant.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'ask', period: currentPeriod, prompt })
-    });
-    const data = await res.json();
-    if (data.success) {
-        box.textContent = data.reply;
-    } else {
-        box.textContent = 'Gagal memproses permintaan AI.';
-    }
-}
-
-function openAiSettingsModal() {
-    document.getElementById('aiSettingsModal').classList.remove('hidden');
-}
-
-function closeAiSettingsModal() {
-    document.getElementById('aiSettingsModal').classList.add('hidden');
-}
-
-async function saveAiKey(e) {
-    e.preventDefault();
-    const apiKey = document.getElementById('geminiKeyInput').value.trim();
-    const res = await fetch('api/ai_assistant.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'save_key', api_key: apiKey })
-    });
-    const data = await res.json();
-    if (data.success) {
-        showToast(data.message);
-        closeAiSettingsModal();
-        loadAiAnalysis();
+    try {
+        const res = await fetch('api/ai_assistant.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'ask', period: currentPeriod, prompt })
+        });
+        const data = await res.json();
+        if (data.success) {
+            box.textContent = data.reply;
+        } else {
+            box.textContent = data.message || 'Gagal memproses permintaan AI.';
+        }
+    } catch (e) {
+        box.textContent = 'Terjadi kesalahan koneksi saat menghubungi Asisten AI.';
     }
 }
 
@@ -625,4 +619,165 @@ async function loadPayrollRecap() {
 
 function exportPayrollCSV() {
     window.location.href = `api/payroll_recap.php?period=${encodeURIComponent(currentPeriod)}&export=csv`;
+}
+
+// Kelola Karyawan (HRD Only)
+function renderEmployeesMessage(html) {
+    const tbody = document.getElementById('employeesTableBody');
+    if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-8 text-center text-xs">${html}</td></tr>`;
+}
+
+async function loadEmployees() {
+    if (!isHRD) return;
+    renderEmployeesMessage('<span class="text-slate-400">Memuat data karyawan...</span>');
+    try {
+        const res = await fetch('api/employees.php', { cache: 'no-store' });
+        const raw = await res.text();
+        let data;
+        try {
+            data = JSON.parse(raw);
+        } catch (parseErr) {
+            console.error('Respons api/employees.php bukan JSON:', raw);
+            throw new Error(res.status === 404
+                ? 'File api/employees.php tidak ditemukan di server.'
+                : 'Server mengembalikan respons tidak valid (status ' + res.status + '). Cek log error PHP/Apache.');
+        }
+        if (!data.success) {
+            throw new Error(data.message || 'Gagal memuat data karyawan.');
+        }
+
+        cachedDivisions = data.divisions || [];
+        const divSel = document.getElementById('empDivision');
+        if (divSel) {
+            divSel.innerHTML = cachedDivisions.map(d => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('');
+        }
+        // Kepala HRD hanya boleh 1: nonaktifkan opsi bila sudah ada
+        const kepalaOpt = document.querySelector('#empRole option[value="kepala_hrd"]');
+        if (kepalaOpt) {
+            kepalaOpt.disabled = !!data.has_kepala_hrd;
+            kepalaOpt.textContent = data.has_kepala_hrd ? 'Kepala HRD (sudah ada)' : 'Kepala HRD (Maks. 1)';
+        }
+
+        const tbody = document.getElementById('employeesTableBody');
+        if (!tbody) return;
+
+        if (!data.employees.length) {
+            renderEmployeesMessage('<span class="text-slate-400">Belum ada data karyawan.</span>');
+            return;
+        }
+
+        tbody.innerHTML = data.employees.map(emp => {
+            const isSelf = Number(emp.id) === Number(currentUser.id);
+            const isKepala = emp.role === 'kepala_hrd';
+            const pwId = `pw-${emp.id}`;
+            const hasPw = !!emp.password_plain;
+            return `
+                <tr class="hover:bg-slate-50">
+                    <td class="px-4 py-3">
+                        <span class="text-[11px] font-bold text-indigo-600">${escapeHtml(emp.employee_code)}</span>
+                        <p class="font-bold text-slate-900">${escapeHtml(emp.name)}</p>
+                    </td>
+                    <td class="px-4 py-3 text-slate-600 text-xs">${escapeHtml(emp.email)}</td>
+                    <td class="px-4 py-3">
+                        <div class="flex items-center gap-1.5">
+                            <span id="${pwId}" data-pw="${escapeHtml(emp.password_plain || '')}" data-visible="0" class="text-xs font-mono text-slate-500 select-all">${hasPw ? '••••••••' : '(tidak tersedia)'}</span>
+                            ${hasPw ? `
+                            <button type="button" onclick="togglePw('${pwId}')" title="Tampilkan/sembunyikan"
+                                    class="text-slate-400 hover:text-indigo-600">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                            </button>` : ''}
+                        </div>
+                    </td>
+                    <td class="px-4 py-3">
+                        <span class="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 mb-0.5">${escapeHtml(ROLE_LABELS[emp.role] || emp.role)}</span>
+                        <p class="text-xs text-slate-700">${escapeHtml(emp.position)}</p>
+                    </td>
+                    <td class="px-4 py-3 text-slate-600 text-xs">${escapeHtml(emp.division_name || '-')}</td>
+                    <td class="px-4 py-3 text-right font-medium text-slate-800">${formatRupiah(emp.base_salary)}</td>
+                    <td class="px-4 py-3 text-center text-slate-700">${emp.leave_quota} hr</td>
+                    <td class="px-4 py-3 text-right">
+                        ${isSelf ? `<span class="text-[11px] text-slate-400 italic">Akun Aktif</span>`
+                          : isKepala ? `<span class="text-[11px] text-slate-400 italic">Dilindungi</span>`
+                          : `<button type="button" data-del-id="${emp.id}" data-del-name="${escapeHtml(emp.name)}"
+                                    class="btn-delete-emp px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-semibold">
+                                Hapus
+                            </button>`}
+                    </td>
+                </tr>
+            `;
+        }).join('');
+
+        tbody.querySelectorAll('.btn-delete-emp').forEach(btn => {
+            btn.addEventListener('click', () => deleteEmployee(btn.dataset.delId, btn.dataset.delName));
+        });
+    } catch (e) {
+        console.error(e);
+        renderEmployeesMessage(`
+            <p class="text-rose-600 font-semibold">${escapeHtml(e.message || 'Gagal memuat data karyawan.')}</p>
+            <button type="button" onclick="loadEmployees()" class="mt-3 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">Coba lagi</button>
+        `);
+    }
+}
+
+function togglePw(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const visible = el.dataset.visible === '1';
+    el.textContent = visible ? '••••••••' : el.dataset.pw;
+    el.dataset.visible = visible ? '0' : '1';
+}
+
+async function openEmployeeModal() {
+    if (!cachedDivisions.length) {
+        await loadEmployees();
+    }
+    document.getElementById('employeeModal')?.classList.remove('hidden');
+}
+
+function closeEmployeeModal() {
+    document.getElementById('employeeModal').classList.add('hidden');
+    document.getElementById('employeeForm').reset();
+}
+
+async function submitEmployeeForm(e) {
+    e.preventDefault();
+    const payload = {
+        name: document.getElementById('empName').value.trim(),
+        email: document.getElementById('empEmail').value.trim(),
+        password: document.getElementById('empPassword').value,
+        role: document.getElementById('empRole').value,
+        division_id: document.getElementById('empDivision').value,
+        position: document.getElementById('empPosition').value.trim(),
+        base_salary: document.getElementById('empSalary').value,
+        leave_quota: document.getElementById('empQuota').value
+    };
+
+    const res = await fetch('api/employees.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!data.success) {
+        showToast(data.message || 'Gagal menambahkan karyawan.', 'error');
+        return;
+    }
+    showToast(data.message);
+    closeEmployeeModal();
+    loadEmployees();
+    loadPayrollRecap();
+}
+
+async function deleteEmployee(id, name) {
+    if (!confirm(`Hapus karyawan ${name}? Semua pengajuan miliknya juga akan terhapus.`)) return;
+    const res = await fetch(`api/employees.php?id=${id}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (data.success) {
+        showToast(data.message);
+        loadEmployees();
+        loadPayrollRecap();
+        loadRequests();
+    } else {
+        showToast(data.message || 'Gagal menghapus karyawan.', 'error');
+    }
 }

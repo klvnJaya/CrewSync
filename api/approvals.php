@@ -9,11 +9,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 $input = getJsonInput();
-$action = $input['action'] ?? ''; // approve | reject | bulk_verify_hrd
+$action = $input['action'] ?? '';
 $note = trim($input['note'] ?? '');
 
 if ($action === 'bulk_verify_hrd') {
-    if ($user['role'] !== 'hrd') {
+    if (!isHRDRole($user['role'])) {
         jsonResponse(['success' => false, 'message' => 'Hanya HRD/Payroll yang dapat melakukan verifikasi massal.'], 403);
     }
     $ids = $input['ids'] ?? [];
@@ -61,7 +61,7 @@ if ($requestId <= 0 || !in_array($action, ['approve', 'reject'], true)) {
 }
 
 $stmt = $pdo->prepare("
-    SELECT r.*, u.division_id, u.name AS employee_name
+    SELECT r.*, u.division_id, u.name AS employee_name, u.role AS requester_role
     FROM requests r
     JOIN users u ON u.id = r.user_id
     WHERE r.id = ?
@@ -78,8 +78,8 @@ if ($user['role'] === 'karyawan') {
 }
 
 if ($user['role'] === 'kepala_divisi') {
-    if ((int)$req['division_id'] !== (int)$user['division_id']) {
-        jsonResponse(['success' => false, 'message' => 'Anda hanya dapat memproses pengajuan dari divisi Anda sendiri.'], 403);
+    if ((int)$req['division_id'] !== (int)$user['division_id'] || (int)$req['user_id'] === (int)$user['id']) {
+        jsonResponse(['success' => false, 'message' => 'Anda hanya dapat memproses pengajuan dari anggota divisi Anda.'], 403);
     }
     if ($req['status'] !== 'pending_kadiv') {
         jsonResponse(['success' => false, 'message' => 'Pengajuan ini sudah melewati tahap Kepala Divisi.'], 400);
@@ -110,9 +110,24 @@ if ($user['role'] === 'kepala_divisi') {
     }
 }
 
-if ($user['role'] === 'hrd') {
+if (isHRDRole($user['role'])) {
     if ($req['status'] === 'approved' || $req['status'] === 'rejected') {
         jsonResponse(['success' => false, 'message' => 'Pengajuan ini sudah selesai diproses.'], 400);
+    }
+
+    // Revision 3: HRD tidak bisa confirm pengajuan karyawan sebelum Kepala Divisi confirm
+    if ($req['status'] === 'pending_kadiv') {
+        jsonResponse(['success' => false, 'message' => 'Kepala Divisi belum menyetujui pengajuan ini. HRD belum dapat melakukan konfirmasi.'], 400);
+    }
+
+    // Revision 2 & 7: pending_kepala_hrd hanya bisa dikonfirmasi oleh kepala_hrd
+    if ($req['status'] === 'pending_kepala_hrd') {
+        if ($user['role'] !== 'kepala_hrd') {
+            jsonResponse(['success' => false, 'message' => 'Pengajuan ini hanya dapat disetujui oleh Kepala HRD.'], 403);
+        }
+        if ($req['requester_role'] === 'kepala_hrd' && (int)$req['user_id'] !== (int)$user['id']) {
+            jsonResponse(['success' => false, 'message' => 'Pengajuan Kepala HRD hanya dapat dikonfirmasi oleh dirinya sendiri.'], 403);
+        }
     }
 
     if ($action === 'approve') {
@@ -129,11 +144,15 @@ if ($user['role'] === 'hrd') {
                     ->execute([(int)$req['duration_days'], $req['user_id']]);
             }
 
+            $logTitle = ($req['status'] === 'pending_kepala_hrd')
+                ? 'Disetujui Kepala HRD & Siap Gaji'
+                : 'Diverifikasi HRD & Siap Gaji';
+
             $pdo->prepare("INSERT INTO request_logs (request_id, actor_id, actor_name, action, note) VALUES (?, ?, ?, ?, ?)")
-                ->execute([$requestId, $user['id'], $user['name'], 'Diverifikasi HRD & Siap Gaji', $note ?: 'Terverifikasi HRD & masuk rekap gaji.']);
+                ->execute([$requestId, $user['id'], $user['name'], $logTitle, $note ?: 'Terverifikasi & masuk rekap gaji.']);
 
             $pdo->commit();
-            jsonResponse(['success' => true, 'message' => 'Pengajuan diverifikasi & disinkronkan ke Rekap Siap Gaji.']);
+            jsonResponse(['success' => true, 'message' => 'Pengajuan disetujui & disinkronkan ke Rekap Siap Gaji.']);
         } catch (Exception $e) {
             $pdo->rollBack();
             jsonResponse(['success' => false, 'message' => 'Terjadi kesalahan: ' . $e->getMessage()], 500);
@@ -143,7 +162,7 @@ if ($user['role'] === 'hrd') {
             UPDATE requests
             SET status = 'rejected', hrd_id = ?, hrd_note = ?, hrd_action_at = NOW(), is_payroll_synced = 0
             WHERE id = ?
-        ")->execute([$user['id'], $note ?: 'Ditolak saat verifikasi HRD/Payroll.', $requestId]);
+        ")->execute([$user['id'], $note ?: 'Ditolak oleh HRD/Payroll.', $requestId]);
 
         $pdo->prepare("INSERT INTO request_logs (request_id, actor_id, actor_name, action, note) VALUES (?, ?, ?, ?, ?)")
             ->execute([$requestId, $user['id'], $user['name'], 'Ditolak HRD/Payroll', $note ?: 'Ditolak saat verifikasi HRD/Payroll.']);

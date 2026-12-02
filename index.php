@@ -1,6 +1,5 @@
 <?php
 require_once __DIR__ . '/config/auth.php';
-// Auto-initialize DB & seed data on first visit
 getDB();
 
 if (currentUser()) {
@@ -43,7 +42,7 @@ if (currentUser()) {
                 </div>
                 <div class="flex items-center gap-2">
                     <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
-                    <span>AI Deteksi Data Belum Sinkron &amp; Anomali</span>
+                    <span>Asisten AI Sesuai Jabatan</span>
                 </div>
                 <div class="flex items-center gap-2">
                     <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
@@ -52,11 +51,11 @@ if (currentUser()) {
             </div>
         </div>
 
-        <!-- Right Login & Demo Switcher -->
-        <div class="md:col-span-3 p-8">
+        <!-- Right Login Form -->
+        <div class="md:col-span-3 p-8 sm:p-10 flex flex-col justify-center">
             <div class="mb-6">
                 <h2 class="text-xl font-bold text-slate-900">Masuk ke CrewSync</h2>
-                <p class="text-sm text-slate-500 mt-1">Gunakan akun perusahaan atau pilih akun demo di bawah.</p>
+                <p class="text-sm text-slate-500 mt-1">Masukkan email perusahaan dan password akun Anda.</p>
             </div>
 
             <div id="loginError" class="hidden mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm"></div>
@@ -79,44 +78,9 @@ if (currentUser()) {
                 </button>
             </form>
 
-            <!-- Demo Quick Login -->
-            <div class="mt-7 pt-6 border-t border-slate-200">
-                <div class="flex items-center justify-between mb-3">
-                    <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Mode Demo — Masuk 1 Klik</span>
-                    <span class="text-[11px] text-slate-400">Pass: <code class="bg-slate-100 px-1.5 py-0.5 rounded">crewsync123</code></span>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <button type="button" onclick="quickLogin(1)"
-                            class="text-left p-3 rounded-xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 transition group">
-                        <div class="flex items-center justify-between mb-1">
-                            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-100 text-sky-700">Karyawan</span>
-                            <i data-lucide="user" class="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-600"></i>
-                        </div>
-                        <p class="text-xs font-bold text-slate-800 truncate">Budi Santoso</p>
-                        <p class="text-[11px] text-slate-500 truncate">Divisi IT</p>
-                    </button>
-
-                    <button type="button" onclick="quickLogin(4)"
-                            class="text-left p-3 rounded-xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 transition group">
-                        <div class="flex items-center justify-between mb-1">
-                            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Kadiv</span>
-                            <i data-lucide="shield-check" class="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-600"></i>
-                        </div>
-                        <p class="text-xs font-bold text-slate-800 truncate">Rizky Pratama</p>
-                        <p class="text-[11px] text-slate-500 truncate">Kepala Divisi IT</p>
-                    </button>
-
-                    <button type="button" onclick="quickLogin(6)"
-                            class="text-left p-3 rounded-xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 transition group">
-                        <div class="flex items-center justify-between mb-1">
-                            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">HRD</span>
-                            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-600"></i>
-                        </div>
-                        <p class="text-xs font-bold text-slate-800 truncate">Nadia Kusuma</p>
-                        <p class="text-[11px] text-slate-500 truncate">HRD &amp; Payroll</p>
-                    </button>
-                </div>
-            </div>
+            <p class="mt-6 text-xs text-slate-400">
+                Belum memiliki akun? Hubungi <strong>HRD</strong> perusahaan untuk mendaftarkan akun karyawan Anda.
+            </p>
         </div>
     </div>
 
@@ -149,18 +113,6 @@ if (currentUser()) {
                 errEl.classList.remove('hidden');
             }
         });
-
-        async function quickLogin(userId) {
-            const res = await fetch('api/auth.php', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'quick_switch', user_id: userId })
-            });
-            const data = await res.json();
-            if (data.success) {
-                window.location.href = 'dashboard.php';
-            }
-        }
     </script>
 </body>
 </html>

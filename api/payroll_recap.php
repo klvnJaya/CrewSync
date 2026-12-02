@@ -64,7 +64,7 @@ foreach ($employees as $emp) {
     foreach ($reqs as $r) {
         if ($r['status'] === 'pending_kadiv') {
             $pendingKadiv++;
-        } elseif ($r['status'] === 'pending_hrd') {
+        } elseif ($r['status'] === 'pending_hrd' || $r['status'] === 'pending_kepala_hrd') {
             $pendingHrd++;
         } elseif ($r['status'] === 'approved') {
             if ($r['category'] === 'izin') {

@@ -8,11 +8,14 @@ if (!$user) {
 }
 
 $roleLabels = [
-    'karyawan' => ['label' => 'Karyawan / Staf', 'badge' => 'bg-sky-100 text-sky-700'],
-    'kepala_divisi' => ['label' => 'Kepala Divisi', 'badge' => 'bg-amber-100 text-amber-800'],
-    'hrd' => ['label' => 'HRD / Admin Payroll', 'badge' => 'bg-emerald-100 text-emerald-800'],
+    'karyawan' => ['label' => 'Karyawan / Staf', 'badge' => 'bg-sky-100 text-sky-700', 'ai_name' => 'Asisten AI Karyawan'],
+    'kepala_divisi' => ['label' => 'Kepala Divisi', 'badge' => 'bg-amber-100 text-amber-800', 'ai_name' => 'Asisten AI Kadiv'],
+    'anggota_hrd' => ['label' => 'Anggota HRD', 'badge' => 'bg-emerald-100 text-emerald-800', 'ai_name' => 'Asisten AI HRD'],
+    'kepala_hrd' => ['label' => 'Kepala HRD', 'badge' => 'bg-purple-100 text-purple-800', 'ai_name' => 'Asisten AI HRD'],
 ];
 $currentRoleInfo = $roleLabels[$user['role']] ?? $roleLabels['karyawan'];
+$isHRD = isHRDRole($user['role']);
+$aiAssistantName = $currentRoleInfo['ai_name'];
 $currentPeriod = date('Y-m');
 ?>
 <!DOCTYPE html>
@@ -29,7 +32,6 @@ $currentPeriod = date('Y-m');
     <!-- Top Navbar -->
     <header class="bg-white border-b border-slate-200 sticky top-0 z-30 no-print">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-            <!-- Brand -->
             <div class="flex items-center gap-3">
                 <div class="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center shadow-sm">
                     <i data-lucide="layers" class="w-5 h-5 text-white"></i>
@@ -47,28 +49,17 @@ $currentPeriod = date('Y-m');
                 </div>
             </div>
 
-            <!-- Right Controls -->
             <div class="flex items-center gap-2.5">
-                <!-- Period Picker -->
                 <div class="flex items-center gap-1.5 bg-slate-100 px-2.5 py-1.5 rounded-xl border border-slate-200">
                     <i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-500"></i>
                     <input type="month" id="periodPicker" value="<?= $currentPeriod ?>"
                            class="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer">
                 </div>
 
-                <!-- Quick Switch Role (Demo Mode) -->
-                <div class="relative hidden md:flex items-center gap-1.5 bg-indigo-50 px-2.5 py-1.5 rounded-xl border border-indigo-200">
-                    <i data-lucide="users" class="w-3.5 h-3.5 text-indigo-600"></i>
-                    <select id="quickSwitchSelect" title="Quick Switch Akun Demo"
-                            class="bg-transparent text-xs font-semibold text-indigo-800 focus:outline-none cursor-pointer pr-1">
-                        <option value="">Memuat akun...</option>
-                    </select>
-                </div>
-
-                <!-- Logout -->
                 <button onclick="logout()" title="Keluar"
-                        class="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition">
+                        class="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-semibold flex items-center gap-1.5 transition">
                     <i data-lucide="log-out" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">Keluar</span>
                 </button>
             </div>
         </div>
@@ -93,7 +84,7 @@ $currentPeriod = date('Y-m');
             <button onclick="switchTab('ai')" data-tab="ai"
                     class="tab-btn px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-800 flex items-center gap-2 whitespace-nowrap">
                 <i data-lucide="sparkles" class="w-4 h-4"></i>
-                <span>AI Crosscheck &amp; Anomali</span>
+                <span><?= htmlspecialchars($aiAssistantName) ?></span>
                 <span id="badgeAnomalyCount" class="hidden px-1.5 py-0.5 text-[10px] rounded-full bg-rose-100 text-rose-700 font-bold">0</span>
             </button>
 
@@ -102,20 +93,19 @@ $currentPeriod = date('Y-m');
                 <i data-lucide="wallet" class="w-4 h-4"></i>
                 <span><?= $user['role'] === 'karyawan' ? 'Estimasi Slip Gaji' : 'Rekap Siap Gaji' ?></span>
             </button>
+
+            <?php if ($isHRD): ?>
+            <button onclick="switchTab('employees')" data-tab="employees"
+                    class="tab-btn px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-800 flex items-center gap-2 whitespace-nowrap">
+                <i data-lucide="users" class="w-4 h-4"></i>
+                <span>Kelola Karyawan</span>
+            </button>
+            <?php endif; ?>
         </div>
     </header>
 
     <!-- Main Content -->
     <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
-        <!-- Mobile Quick Switch -->
-        <div class="md:hidden bg-indigo-50 border border-indigo-200 rounded-xl p-2.5 flex items-center justify-between no-print">
-            <span class="text-xs font-semibold text-indigo-800 flex items-center gap-1.5">
-                <i data-lucide="users" class="w-3.5 h-3.5"></i> Demo Role:
-            </span>
-            <select id="quickSwitchSelectMobile" class="bg-white border border-indigo-200 rounded-lg px-2 py-1 text-xs font-semibold text-indigo-900">
-            </select>
-        </div>
-
         <!-- KPI Row -->
         <section id="kpiRow" class="grid grid-cols-2 lg:grid-cols-4 gap-4 no-print">
             <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
@@ -132,7 +122,7 @@ $currentPeriod = date('Y-m');
                     <i data-lucide="clock" class="w-4 h-4 text-amber-500"></i>
                 </div>
                 <p id="kpiPending" class="text-2xl font-bold text-amber-600">0</p>
-                <p class="text-[11px] text-slate-400 mt-0.5">Kadiv / Verifikasi HRD</p>
+                <p class="text-[11px] text-slate-400 mt-0.5">Kadiv / HRD / Kepala HRD</p>
             </div>
             <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
                 <div class="flex items-center justify-between text-slate-500 text-xs font-medium mb-1">
@@ -140,7 +130,7 @@ $currentPeriod = date('Y-m');
                     <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i>
                 </div>
                 <p id="kpiApproved" class="text-2xl font-bold text-emerald-600">0</p>
-                <p class="text-[11px] text-slate-400 mt-0.5">Terverifikasi HRD</p>
+                <p class="text-[11px] text-slate-400 mt-0.5">Terverifikasi final</p>
             </div>
             <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
                 <div class="flex items-center justify-between text-slate-500 text-xs font-medium mb-1">
@@ -183,7 +173,8 @@ $currentPeriod = date('Y-m');
                 <select id="filterStatus" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 bg-slate-50">
                     <option value="all">Semua Status</option>
                     <option value="pending_kadiv">Menunggu Kepala Divisi</option>
-                    <option value="pending_hrd">Menunggu Verifikasi HRD</option>
+                    <option value="pending_hrd">Menunggu HRD</option>
+                    <option value="pending_kepala_hrd">Menunggu Kepala HRD</option>
                     <option value="approved">Siap Gaji (Disetujui)</option>
                     <option value="rejected">Ditolak</option>
                 </select>
@@ -216,15 +207,17 @@ $currentPeriod = date('Y-m');
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                     <h2 class="text-lg font-bold text-slate-900">
-                        <?= $user['role'] === 'kepala_divisi' ? 'Antrean Persetujuan Kepala Divisi' : 'Verifikasi Akhir HRD &amp; Payroll' ?>
+                        <?= $user['role'] === 'kepala_divisi'
+                            ? 'Antrean Persetujuan Kepala Divisi'
+                            : ($user['role'] === 'kepala_hrd' ? 'Antrean Persetujuan &amp; Verifikasi Kepala HRD' : 'Verifikasi HRD &amp; Payroll') ?>
                     </h2>
                     <p class="text-xs text-slate-500">
                         <?= $user['role'] === 'kepala_divisi'
                             ? 'Tinjau pengajuan izin & lembur dari anggota divisi Anda sebelum diteruskan ke HRD.'
-                            : 'Verifikasi pengajuan yang telah disetujui Kepala Divisi agar tersinkronisasi ke Rekap Siap Gaji.' ?>
+                            : 'HRD hanya dapat mengonfirmasi pengajuan karyawan setelah disetujui Kepala Divisi.' ?>
                     </p>
                 </div>
-                <?php if ($user['role'] === 'hrd'): ?>
+                <?php if ($isHRD): ?>
                 <button onclick="bulkVerifyHRD()" id="bulkVerifyBtn"
                         class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition">
                     <i data-lucide="check-check" class="w-4 h-4"></i>
@@ -239,31 +232,30 @@ $currentPeriod = date('Y-m');
         </section>
         <?php endif; ?>
 
-        <!-- TAB 3: AI CROSSCHECK & ANOMALI -->
+        <!-- TAB 3: ASISTEN AI SESUAI JABATAN -->
         <section id="tab-ai" class="tab-panel hidden space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                     <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
                         <i data-lucide="sparkles" class="w-5 h-5 text-indigo-600"></i>
-                        <span>AI Crosscheck &amp; Deteksi Anomali</span>
+                        <span id="aiHeadingTitle"><?= htmlspecialchars($aiAssistantName) ?></span>
                     </h2>
-                    <p class="text-xs text-slate-500">Membantu merangkum rekap serta menandai data yang belum disetujui atau belum sinkron sebelum penggajian.</p>
+                    <p class="text-xs text-slate-500">Tanyakan langsung mengenai status izin, lembur, sisa cuti, anomali, atau kesiapan penggajian.</p>
                 </div>
-                <button onclick="openAiSettingsModal()"
-                        class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                    <i data-lucide="key-round" class="w-3.5 h-3.5 text-indigo-600"></i>
-                    <span id="aiModeLabel">Mode: Smart Analyzer</span>
-                </button>
+                <span class="px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 text-xs font-semibold text-indigo-700 flex items-center gap-1.5">
+                    <i data-lucide="cpu" class="w-3.5 h-3.5 text-indigo-600"></i>
+                    <span>Smart Analyzer</span>
+                </span>
             </div>
 
             <!-- AI Summary & Score -->
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between">
                     <div>
-                        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Skor Kesiapan Payroll</span>
+                        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Skor Kesiapan Data</span>
                         <div class="mt-2 flex items-baseline gap-2">
                             <span id="aiReadinessScore" class="text-4xl font-bold text-indigo-600">--%</span>
-                            <span class="text-xs text-slate-500">Sinkronisasi Data</span>
+                            <span class="text-xs text-slate-500">Sinkronisasi</span>
                         </div>
                         <div class="w-full bg-slate-100 h-2.5 rounded-full mt-3 overflow-hidden">
                             <div id="aiReadinessBar" class="bg-indigo-600 h-2.5 rounded-full transition-all duration-500" style="width: 0%"></div>
@@ -275,8 +267,8 @@ $currentPeriod = date('Y-m');
                 <!-- Interactive AI Prompt -->
                 <div class="lg:col-span-2 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between">
                     <div>
-                        <div class="flex items-center justify-between mb-3">
-                            <span class="text-xs font-semibold text-slate-700 uppercase tracking-wider">Asisten AI HRD</span>
+                        <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+                            <span class="text-xs font-semibold text-slate-700 uppercase tracking-wider"><?= htmlspecialchars($aiAssistantName) ?></span>
                             <div class="flex flex-wrap gap-1.5">
                                 <button onclick="askAI('Buat ringkasan kesiapan gaji dan daftar tindakan prioritas.')"
                                         class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold transition">
@@ -286,18 +278,30 @@ $currentPeriod = date('Y-m');
                                         class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold transition">
                                     Cek Anomali
                                 </button>
-                                <button onclick="askAI('Buatkan draft pesan pengingat untuk Kepala Divisi terkait data yang belum disetujui.')"
+                                <?php if ($user['role'] === 'kepala_divisi'): ?>
+                                <button onclick="askAI('Siapa saja anggota divisi saya yang masih memiliki pengajuan belum disetujui?')"
                                         class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-semibold transition">
-                                    Draft Pengingat Kadiv
+                                    Cek Pending Divisi
                                 </button>
+                                <?php elseif ($isHRD): ?>
+                                <button onclick="askAI('Siapa saja yang masih memiliki pengajuan belum diproses atau belum sinkron ke rekap gaji?')"
+                                        class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-semibold transition">
+                                    Cek Data Belum Sinkron
+                                </button>
+                                <?php else: ?>
+                                <button onclick="askAI('Berapa sisa kuota cuti tahunan saya?')"
+                                        class="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 text-[11px] font-semibold transition">
+                                    Cek Sisa Cuti
+                                </button>
+                                <?php endif; ?>
                             </div>
                         </div>
                         <div id="aiResponseBox" class="min-h-[140px] max-h-64 overflow-y-auto bg-slate-50 border border-slate-200/70 rounded-xl p-4 text-xs text-slate-700 whitespace-pre-line leading-relaxed">
-                            Klik salah satu tombol cepat di atas atau ketik pertanyaan Anda untuk menganalisis data periode ini.
+                            Halo <?= htmlspecialchars($user['name']) ?>! Saya <?= htmlspecialchars($aiAssistantName) ?>. Silakan ketik pertanyaan Anda atau klik tombol cepat di atas.
                         </div>
                     </div>
                     <form id="aiPromptForm" class="mt-3 flex gap-2">
-                        <input type="text" id="aiPromptInput" placeholder="Tanyakan sesuatu tentang rekap izin, lembur, atau anomali..."
+                        <input type="text" id="aiPromptInput" placeholder="Tanyakan sesuatu (misal: siapa saja yang lembur, data pending, sisa cuti...)"
                                class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
                         <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5">
                             <i data-lucide="send" class="w-3.5 h-3.5"></i>
@@ -370,6 +374,45 @@ $currentPeriod = date('Y-m');
                 </div>
             </div>
         </section>
+
+        <!-- TAB 5: KELOLA KARYAWAN (KHUSUS ANGGOTA HRD & KEPALA HRD) -->
+        <?php if ($isHRD): ?>
+        <section id="tab-employees" class="tab-panel hidden space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-lg font-bold text-slate-900">Kelola Data Karyawan</h2>
+                    <p class="text-xs text-slate-500">Lihat seluruh data karyawan (termasuk email &amp; password), tambah karyawan baru, atau hapus akun karyawan. Kepala HRD hanya boleh ada 1 orang.</p>
+                </div>
+                <button onclick="openEmployeeModal()"
+                        class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition">
+                    <i data-lucide="user-plus" class="w-4 h-4"></i>
+                    <span>Tambah Karyawan</span>
+                </button>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                                <th class="px-4 py-3">Kode &amp; Nama</th>
+                                <th class="px-4 py-3">Email</th>
+                                <th class="px-4 py-3">Password</th>
+                                <th class="px-4 py-3">Role &amp; Jabatan</th>
+                                <th class="px-4 py-3">Divisi</th>
+                                <th class="px-4 py-3 text-right">Gaji Pokok</th>
+                                <th class="px-4 py-3 text-center">Cuti</th>
+                                <th class="px-4 py-3 text-right">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody id="employeesTableBody" class="divide-y divide-slate-100 text-xs sm:text-sm">
+                            <tr><td colspan="8" class="px-4 py-8 text-center text-slate-400">Memuat data karyawan...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+        <?php endif; ?>
     </main>
 
     <!-- MODAL: AJUKAN IZIN / CATAT LEMBUR -->
@@ -435,6 +478,71 @@ $currentPeriod = date('Y-m');
         </div>
     </div>
 
+    <!-- MODAL: TAMBAH KARYAWAN (HRD ONLY) -->
+    <?php if ($isHRD): ?>
+    <div id="employeeModal" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                <h3 class="font-bold text-slate-900">Tambah Karyawan Baru</h3>
+                <button onclick="closeEmployeeModal()" class="p-1 rounded-lg hover:bg-slate-100 text-slate-500">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <form id="employeeForm" class="p-6 space-y-3.5">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap</label>
+                        <input type="text" id="empName" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Email Perusahaan</label>
+                        <input type="email" id="empEmail" required placeholder="nama@crewsync.id" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Password Awal</label>
+                        <input type="text" id="empPassword" required minlength="6" value="crewsync123" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Role / Wewenang</label>
+                        <select id="empRole" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
+                            <option value="karyawan">Karyawan / Staf</option>
+                            <option value="kepala_divisi">Kepala Divisi</option>
+                            <option value="anggota_hrd">Anggota HRD</option>
+                            <option value="kepala_hrd">Kepala HRD (Maks. 1)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Divisi</label>
+                        <select id="empDivision" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"></select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Jabatan / Posisi</label>
+                        <input type="text" id="empPosition" required placeholder="cth: Staff Finance" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Gaji Pokok (Rp)</label>
+                        <input type="number" id="empSalary" required value="6000000" min="0" step="100000" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Kuota Cuti (Hari)</label>
+                        <input type="number" id="empQuota" required value="12" min="0" max="30" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
+                    </div>
+                </div>
+                <div class="pt-2 flex justify-end gap-2">
+                    <button type="button" onclick="closeEmployeeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700">Batal</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">Simpan Karyawan</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    <?php endif; ?>
+
     <!-- DRAWER: INTERACTIVE STATUS TRACKER -->
     <div id="trackerDrawer" class="fixed inset-0 z-50 hidden bg-slate-900/40 backdrop-blur-xs flex justify-end">
         <div class="bg-white w-full max-w-md h-full shadow-2xl flex flex-col overflow-hidden">
@@ -447,35 +555,7 @@ $currentPeriod = date('Y-m');
                     <i data-lucide="x" class="w-5 h-5"></i>
                 </button>
             </div>
-            <div id="drawerBody" class="flex-1 overflow-y-auto p-6 space-y-6">
-                <!-- Populated via JS -->
-            </div>
-        </div>
-    </div>
-
-    <!-- MODAL: AI SETTINGS (GEMINI API KEY) -->
-    <div id="aiSettingsModal" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-        <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
-            <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-                <h3 class="font-bold text-slate-900 text-sm">Pengaturan Asisten AI (Hybrid)</h3>
-                <button onclick="closeAiSettingsModal()" class="p-1 rounded-lg hover:bg-slate-100 text-slate-500">
-                    <i data-lucide="x" class="w-4 h-4"></i>
-                </button>
-            </div>
-            <form id="aiSettingsForm" class="p-6 space-y-4">
-                <p class="text-xs text-slate-600 leading-relaxed">
-                    CrewSync memiliki <strong>Smart Analyzer bawaan</strong> yang berjalan otomatis tanpa API Key. Jika Anda ingin respons AI generatif live menggunakan <strong>Google Gemini</strong>, masukkan API Key Anda di bawah ini.
-                </p>
-                <div>
-                    <label class="block text-xs font-semibold text-slate-700 mb-1">Gemini API Key (Opsional)</label>
-                    <input type="password" id="geminiKeyInput" placeholder="AIzaSy..."
-                           class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-                </div>
-                <div class="flex justify-end gap-2">
-                    <button type="button" onclick="closeAiSettingsModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700">Tutup</button>
-                    <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">Simpan Pengaturan</button>
-                </div>
-            </form>
+            <div id="drawerBody" class="flex-1 overflow-y-auto p-6 space-y-6"></div>
         </div>
     </div>
 
